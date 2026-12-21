@@ -1,3 +1,4 @@
+
 name: Build VOXTYPE APK
 
 on:
@@ -5,9 +6,6 @@ on:
   push:
     branches:
       - main
-    paths:
-      - 'VOXTYPE_GitHub_Ready.zip'
-      - '.github/workflows/build.yml'
 
 permissions:
   contents: read
@@ -36,7 +34,7 @@ jobs:
       - name: Install Android SDK packages
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
-          
+
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -56,12 +54,66 @@ jobs:
           fi
           echo "PROJECT_DIR=$(dirname "$SETTINGS_FILE")" >> $GITHUB_ENV
 
+      - name: Fix Java and Kotlin compatibility
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+
+          project = os.environ["PROJECT_DIR"]
+          path = os.path.join(project, "app", "build.gradle")
+
+          if not os.path.exists(path):
+              raise SystemExit("app/build.gradle not found")
+
+          with open(path, "r") as f:
+              content = f.read()
+
+          if "kotlinOptions" in content:
+              content = re.sub(
+                  r'jvmTarget\s*=\s*["\'][^"\']+["\']',
+                  'jvmTarget = "1.8"',
+                  content
+              )
+          else:
+              match = re.search(r'\bandroid\s*\{', content)
+              if not match:
+                  raise SystemExit("Android configuration block not found")
+
+              start = content.find("{", match.start())
+              depth = 0
+              end = -1
+
+              for i in range(start, len(content)):
+                  if content[i] == "{":
+                      depth += 1
+                  elif content[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          end = i
+                          break
+
+              if end == -1:
+                  raise SystemExit("Could not locate Android block end")
+
+              content = (
+                  content[:end]
+                  + '\n    kotlinOptions { jvmTarget = "1.8" }\n'
+                  + content[end:]
+              )
+
+          with open(path, "w") as f:
+              f.write(content)
+
+          print("Java/Kotlin JVM targets aligned to 1.8")
+          PY
+
       - name: Build Debug APK
         run: |
           cd "$PROJECT_DIR"
           gradle --no-daemon assembleDebug
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: VOXTYPE-debug-apk
